@@ -136,7 +136,7 @@ jobs:
           done
 
   # The Linux client's real backends against a virtual display, and the
-  # AppImage build (never uploaded). Linux only, so no make target.
+  # AppImage build (never uploaded). Linux only, also available via make appimage-linux.
   linux-e2e:
     name: linux-e2e
     runs-on: ubuntu-latest

@@ -509,7 +509,7 @@ class GeminiLiveSession:
         Automatically reconnects with the saved session resumption handle if the
         server rotates the WebSocket (`goAway` or connection drop).
         """
-        self._cancel_event.clear()
+        self.reset_cancel()
         while True:
             if self._cancel_event.is_set():
                 return

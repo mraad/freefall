@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import errno
+import hashlib
 import json
 import os
 import sys
@@ -17,6 +18,7 @@ from . import __version__
 from .config import Config, ConfigError, load_config, split_spec
 
 DEFAULT_PING_MODELS = {
+    "azure": "azure:gpt-6.2-sol-2026-11-17",
     "openai": "openai:gpt-6-luna",
     "anthropic": "anthropic:claude-haiku-5-5",
     "gemini": "gemini:gemini-3.1-flash-lite",
@@ -176,7 +178,8 @@ def _ping_specs(cfg: Config) -> list[str]:
     return [
         cfg.provider if VENDORS.get(selected) == VENDORS[vendor] else default
         for vendor, default in DEFAULT_PING_MODELS.items()
-        if cfg.api_key(vendor)
+        # GATEWAY_API_KEY can belong to another service. Only ping Azure when selected.
+        if cfg.api_key(vendor) and (vendor != "azure" or selected == "azure")
     ]
 
 
@@ -268,6 +271,7 @@ def _local_up(local: list[tuple[str, str]]) -> set[str]:
 
 
 KEY_ENV_FOR = {
+    "azure": "GATEWAY_API_KEY",
     "openai": "OPENAI_API_KEY",
     "anthropic": "ANTHROPIC_API_KEY",
     "gemini": "GEMINI_API_KEY",
@@ -281,6 +285,7 @@ KEY_ENV_FOR = {
 # only the brain the app starts, as that process's environment.
 APP_ID = "ai.freefall.app"
 APP_PROVIDERS = {
+    "azure openai": "azure",
     "openrouter": "openrouter",
     "openai": "openai",
     "anthropic": "anthropic",
@@ -424,7 +429,7 @@ def doctor_fixes(
     if not usable and sys.platform == "win32":
         fixes.append(
             "No model is reachable. Set $env:OPENROUTER_API_KEY in PowerShell or start Ollama. "
-            "For an offline demo run freefall run --provider fake:demo --text hi"
+            "For an offline demo run freefall run --provider fake:demo --decider local --text hi"
         )
     elif not usable:
         fixes.append(
@@ -433,7 +438,7 @@ def doctor_fixes(
             "use your ChatGPT plan: install the Codex CLI, run codex login, then --provider chatgpt:. "
             "Using the app instead? Paste the key in Freefall.app > Settings > Models; the app hands it "
             "only to the brain it starts, not to this terminal. To try it with no model at all: "
-            "freefall run --provider fake:demo --text hi"
+            "freefall run --provider fake:demo --decider local --text hi"
         )
     elif not _vendor_has_key(cfg, cfg.provider):
         # The key's vendor, not the spec's: claude:... and openai-responses:...
@@ -627,6 +632,7 @@ def cmd_doctor(args) -> int:
         print(f"\nDisplays: error {exc}")
     print("\nProvider keys (env var names only, values never printed):")
     for vendor in (
+        "azure",
         "openai",
         "anthropic",
         "gemini",
@@ -714,6 +720,13 @@ def watch_user_input(brain, executor, loop):
     return on_user_input
 
 
+def _task_path(cfg: Config, decider: str) -> Path:
+    # Keep both task titles and explicit task activation within the same provider boundary.
+    endpoint = cfg.base_url_unchecked(_key_vendor(cfg.provider) or split_spec(cfg.provider)[0])
+    scope = json.dumps([cfg.provider, endpoint, decider]).encode()
+    return Path(cfg.data_dir) / f"tasks-{hashlib.sha256(scope).hexdigest()[:24]}.sqlite"
+
+
 async def _run_async(args, cfg: Config) -> int:
     from .act.backend import make_input_backend
     from .act.executor import Executor
@@ -734,7 +747,7 @@ async def _run_async(args, cfg: Config) -> int:
     live = bool(args.live)
     clock = SessionClock()
     out = Printer(clock)
-    tele = Telemetry(cfg.runs_dir, clock)
+    tele = Telemetry.configured(cfg, clock)
     mode = "LIVE" if live else "dry-run (nothing is injected)"
     out(f"freefall {__version__} | mode={mode} | session {tele.session_id}")
 
@@ -801,7 +814,7 @@ async def _run_async(args, cfg: Config) -> int:
         confirmations=cfg.confirmations and not getattr(args, "no_confirm", False),
         fast_path=cfg.risk_fast_path,
     )
-    tasks = TaskStore(Path(cfg.data_dir) / "tasks.sqlite", session=tele.session_id)
+    tasks = TaskStore(_task_path(cfg, decider_spec), session=tele.session_id)
     from .act.ax import element_chain
     from .act.focus import make_front_app
 
@@ -935,11 +948,13 @@ async def _run_async(args, cfg: Config) -> int:
         f"\ncapture: {cs['grabs']} grabs, {cs['kept']} kept by change gate, last grab {cs['grab_ms']} ms, "
         f"encode {cs['encode_ms']} ms" + (f", errors {cs['errors']} ({capturer.last_error})" if cs["errors"] else "")
     )
-    print(f"log: {tele.path}")
+    if tele.path:
+        print(f"log: {tele.path}")
     tele.close()
     tasks.close()
-    ok = {"done", "asked", "max_turns"} | ({"unverified"} if not live else set())  # dry-run cannot verify
-    return 0 if result.status in ok else 1
+    if result.status == "done" or (not live and result.status == "unverified"):
+        return 0
+    return {"asked": 4, "max_turns": 5}.get(result.status, 1)
 
 
 async def _voice_start(args, cfg: Config, decider, brain, out):
@@ -1056,8 +1071,8 @@ def cmd_run(args) -> int:
                 "so it runs in dry-run only. Pick a real model for --live."
             )
             return 2
-        if sys.platform == "win32" and args.no_tap:
-            print("Windows live input requires the Esc and user-input hooks. Remove --no-tap.")
+        if args.no_tap:
+            print("Live input requires the Esc and user-input hooks. Remove --no-tap.")
             return 2
     # Before the live confirmation and before capture starts.
     if not (args.voice or args.voice_file or (args.text or "").strip()):
@@ -1139,7 +1154,10 @@ def cmd_replay(args) -> int:
     for ev in events:
         kind = ev["type"]
         if kind == "session":
-            emit(f"session: provider={ev.get('provider')} decider={ev.get('decider')} live={ev.get('live')}")
+            if "provider" in ev:
+                emit(f"session: provider={ev.get('provider')} decider={ev.get('decider')} live={ev.get('live')}")
+            else:
+                emit(f"session: live={ev.get('live')}")
         elif kind == "turn":
             emit(f"[{ev['t']:7.3f}] turn {ev['turn']} frame #{ev['frame_seq']}")
         elif kind == "turn_done":
@@ -1227,7 +1245,7 @@ def cmd_models(args) -> int:
         caps = ",".join(c for c, on in (("images", m.vision), ("tools", m.tools)) if on) or "-"
         print(f"  {cat.vendor}:{m.id:<48} {caps:<13}{mark}")
     if not args.vision or not args.tools:
-        print(f"Freefall needs both: freefall models --provider {cat.vendor} --vision --tools")
+        print(f"To filter for both capabilities: freefall models --provider {cat.vendor} --vision --tools")
     return 0
 
 
@@ -1291,7 +1309,7 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--max-turns", type=int, help="turn limit (default: 10 with --live, 6 in dry-run)")
     r.add_argument("--fps", type=float)
     r.add_argument("--runs-dir")
-    r.add_argument("--no-tap", action="store_true", help="disable the input monitor (dry-run only on Windows)")
+    r.add_argument("--no-tap", action="store_true", help="disable the input monitor (dry-run only)")
     r.add_argument(
         "--no-confirm", action="store_true", help="never ask before sending, deleting, paying or entering credentials"
     )

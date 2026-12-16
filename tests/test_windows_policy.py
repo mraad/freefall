@@ -143,10 +143,11 @@ def test_cli_dry_run_on_secondary_monitor(monkeypatch, tmp_path, capsys):
     assert "mouse_move(-639.5,280.5)" in output
 
 
-def test_windows_cannot_disable_live_hooks(monkeypatch, capsys):
+@pytest.mark.parametrize("platform", ["win32", "darwin"])
+def test_cannot_disable_live_hooks(monkeypatch, capsys, platform):
     from freefall import cli
 
-    monkeypatch.setattr(cli, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(cli, "sys", SimpleNamespace(platform=platform))
     monkeypatch.setattr(cli, "_run_async", lambda *_: pytest.fail("unexpected live input"))
     assert cli.main(["run", "--live", "--yes-live", "--provider", "ollama:test", "--no-tap"]) == 2
     assert "requires the Esc" in capsys.readouterr().out

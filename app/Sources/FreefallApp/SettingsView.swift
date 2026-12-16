@@ -212,6 +212,9 @@ struct SettingsView: View {
                 Picker("Key", selection: $keyAccount) {
                     ForEach(BrainLaunch.keyAccounts, id: \.self) { Text($0).font(T.mono) }
                 }
+                .onChange(of: state.provider, initial: true) { _, name in
+                    if let account = BrainLaunch.provider(named: name).keyAccount { keyAccount = account }
+                }
                 .onChange(of: keyAccount) { _, _ in
                     keyDraft = KeychainDraft()
                 }

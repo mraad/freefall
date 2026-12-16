@@ -5,11 +5,14 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 
+from freefall.cli import _ping_specs
+from freefall.config import Config, load_config
 from freefall.decide.base import Question
 from freefall.decide.jev import JevDecider
 from freefall.decide.nemotron import NemotronDecider
 from freefall.decide.openai_decisions import OpenAIDecisions
 from freefall.decide.structured import StructuredDecider
+from freefall.providers import get_provider
 from freefall.providers.base import Frame, Message, ProviderError, ToolSpec
 from freefall.providers.openai_realtime import OpenAIRealtime
 from freefall.providers.openai_responses import OpenAIResponses
@@ -35,6 +38,52 @@ def mock_http(handler):
 
 
 class AdapterTests(IsolatedAsyncioTestCase):
+    async def test_azure_sol_gateway(self):
+        spec = "azure:gpt-6.2-sol-2026-11-17"
+
+        def handle(request):
+            self.assertEqual(str(request.url), "https://gateway.example/openai/v1/responses")
+            self.assertEqual(request.headers["api-key"], "fixture-gateway")
+            self.assertNotIn("authorization", request.headers)
+            body = json.loads(request.content)
+            self.assertEqual(body["model"], "gpt-6.2-sol-2026-11-17")
+            self.assertIs(body["store"], False)
+            self.assertIs(body["stream"], True)
+            self.assertNotIn("previous_response_id", body)
+            self.assertNotIn("fixture-gateway", str(body))
+            self.assertEqual(body["input"][0]["content"][-1]["type"], "input_image")
+            return httpx.Response(
+                200, text='data: {"type":"response.output_text.delta","delta":"ok"}\n\ndata: [DONE]\n\n'
+            )
+
+        with (
+            patch.dict("os.environ", {"GATEWAY_API_KEY": "fixture-gateway", "OPENAI_API_KEY": "other"}, clear=True),
+            patch("freefall.config.CONFIG_PATHS", []),
+            mock_http(handle),
+        ):
+            cfg = load_config(
+                overrides={"provider": spec, "base_urls": {"azure": "https://gateway.example/openai/v1/"}}
+            )
+            self.assertEqual(cfg.decider, "local")
+            self.assertIn(spec, _ping_specs(cfg))
+            self.assertNotIn(spec, _ping_specs(Config()))
+            provider = get_provider(spec, cfg)
+            self.assertEqual(provider.name, spec)
+            self.assertEqual([x async for x in provider.stream([Message("user", "Hi")], images=[FRAME])], ["ok"])
+
+    async def test_azure_never_falls_back_to_public_openai_key(self):
+        with patch.dict("os.environ", {"OPENAI_API_KEY": "other"}, clear=True), patch("httpx.AsyncClient") as client:
+            provider = get_provider("azure:custom", Config(base_urls={"azure": "https://gateway.example/openai/v1"}))
+            with self.assertRaisesRegex(ProviderError, "GATEWAY_API_KEY"):
+                await anext(provider.stream([Message("user", "Hello")]))
+            client.assert_not_called()
+
+    def test_azure_requires_explicit_secure_endpoint(self):
+        with patch.dict("os.environ", {}, clear=True):
+            for url in ("", "http://localhost:1234", "https://example.org/v1?key=test", "https://example.org/v1#part"):
+                with self.assertRaisesRegex(ValueError, "FREEFALL_AZURE_BASE_URL"):
+                    get_provider("azure:custom", Config(base_urls={"azure": url}))
+
     async def test_decisions_batch(self):
         calls = []
 

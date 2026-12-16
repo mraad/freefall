@@ -244,6 +244,8 @@ def test_working_folder_config_cannot_pick_where_voice_or_screen_go(tmp_path, mo
         ("data_dir", "repo-data"),
         ("runs_dir", "repo-runs"),
         ("log_sessions", True),
+        ("log_text", True),
+        ("log_retention_days", 1),
         # Which display is captured, and the frame guard's allowed box.
         ("display", 2),
         ("pointer_guard_box", "0,0,4000,4000"),

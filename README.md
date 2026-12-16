@@ -145,6 +145,10 @@ freefall run --live --text "search for Jev in the browser" \
   --provider openrouter:anthropic/claude-haiku-5.5 --decider openai:gpt-6-luna
 ```
 
+Live input requires the input monitor. Use `--no-tap` only for dry runs. In scripts, `freefall run` returns 0 on completion (including an unverified dry run), 4 when the agent asks a question, and 5 when it reaches the turn limit. Other nonzero codes indicate a failure, stop, or missing input.
+
+CLI tasks and notes are stored separately for each planner model, endpoint and checker specification under `data_dir/tasks-<hash>.sqlite`. Switching back restores that history. The older `tasks.sqlite` remains on disk and is excluded from prompts because it has no provider information.
+
 Talk instead of typing:
 
 ```bash
@@ -222,6 +226,8 @@ freefall serve --provider openrouter:anthropic/claude-haiku-5.5 --decider openai
 ```
 
 **Talk: hold ⌃Space** (Control and Space) from any app, and let go when you are done. The default is ⌃⇧Space (Control+Shift+Space) on a Mac with more than one keyboard layout, because macOS switches the input source on ⌃Space there. Or type in the popover. The shortcut is shown on the last onboarding screen, under the popover's ask field and in Settings > Shortcuts. Before you have a model key, try an instant command such as "scroll down" from the onboarding dry run.
+
+**External dictation.** Open the command box with ⌘⇧Space by default. Check that the cursor is in the request field, dictate with Wispr Flow or another dictation app, review the text, then press Return. The dictation app handles the audio under its own privacy settings. Freefall receives the submitted text.
 
 If short push-to-talk clips are transcribed in the wrong language, add an ISO 639-1 language code (such as `fr` for French or `zh` for Chinese) at the top level of the brain's `~/.config/freefall/config.toml`:
 
@@ -327,11 +333,31 @@ Tools:
 
 Run `freefall serve` with the app connected and the MCP server drives the app through the same brain. With no app connected, it captures the screen itself and runs in dry-run only.
 
+## Azure OpenAI Sol through a gateway
+
+Set your gateway base URL in `~/.config/freefall/config.toml` (or `FREEFALL_AZURE_BASE_URL`). Include the v1 path and omit credentials and query parameters.
+
+```toml
+[base_urls]
+azure = "https://gateway.example/openai/v1"
+```
+
+In **Settings → Models**, choose **Azure OpenAI** and save your gateway subscription key under `GATEWAY_API_KEY` in Keychain. The app defaults to `gpt-6.2-sol-2026-11-17`. To use a different Sol deployment, enter its full deployment name. Saving the key does not send a verification request.
+
+For the CLI, supply `GATEWAY_API_KEY` through your environment or secret manager. To test with a text-only request, run:
+
+```sh
+freefall doctor --ping --ping-spec azure:gpt-6.2-sol-2026-11-17
+```
+
+The planner streams stateless requests to `<base_url>/responses` with the subscription key in the `api-key` header and `store` set to false. A dry run still sends the task and screenshots to the configured gateway. Safety checks default to local unless explicitly configured. Voice and Live use separate providers.
+
 ## Use any model
 
 | Provider string | Uses |
 |---|---|
 | `openai:<model>` | OpenAI Responses API, streamed |
+| `azure:<deployment>` | Azure OpenAI through a configured gateway |
 | `openai-realtime:<model>` | OpenAI Realtime over WebSocket |
 | `anthropic:<model>` | Anthropic Messages API, streamed |
 | `gemini:<model>` | Google Gemini, streamed |
@@ -455,7 +481,9 @@ Freefall acts for you and stays out of your way, and you can always stop it:
 - **Esc twice stops everything.** Press it twice within one second; held keys are released. `--live` refuses to start if it cannot listen for this.
 - **Your input wins.** In the CLI and in the app's Drive and Dry-run modes, moving the mouse or typing stops the agent. In Background mode you keep working in other apps while it acts, and Esc twice still stops it. With a gamepad, head pointer or other assistive pointer, set Settings > Safety > Pointer tolerance to Assistive: pointer drift no longer counts as taking over, while a deliberate move, a click or a key still does.
 - **Passwords stay out.** Password and secure field values are never read or sent.
-- **No telemetry.** Timing logs stay on your machine under `runs/`. Frames go only to the model providers you choose; use a local model if that is not acceptable.
+- **Safety checker.** Demo and loopback-hosted planners default to the local checker. An explicit `--decider`, `FREEFALL_DECIDER`, or trusted config setting overrides that default. A remote checker can receive screenshots even during a dry run. Speech, Live and pointer providers have separate settings.
+- **Local run logs.** CLI runs write timing metadata to `runs/`. App session logs are off unless `log_sessions = true`. Set `log_text = true` in your user config only if you need full debug logs, which may include typed text and model replies. This setting does not affect terminal output or the task database.
+- **Log retention.** The default `log_retention_days = -1` keeps logs. Set it to 0 to disable new run logs, or a positive number of days to expire managed logs when a new log opens. Only files created with positive retention (`freefall-<32 hex digits>.jsonl`) are eligible. Legacy logs remain untouched.
 - **MCP stays local.** HTTP binds to `127.0.0.1` and requires a bearer token. Anyone with the token can use the same brain and see screen images. Share it only with trusted clients.
 
 Report vulnerabilities privately; see [SECURITY.md](SECURITY.md).

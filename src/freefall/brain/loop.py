@@ -638,7 +638,7 @@ class Brain:
                     )
                     self.print(f"  REFUSED {cmd.raw}: private mode")
                     self._log("private_refused", line=cmd.raw)
-                    self._finish_timing(timing)
+                    self.timings.append(timing)
                     return
                 self.confirmed.append(f"{cmd.as_written} (refused: background mode)")
                 can_open = self.cfg.app_client and resolve_platform(self.cfg.platform) == "macos"
@@ -653,7 +653,7 @@ class Brain:
                 )
                 self.print(f"  REFUSED {cmd.raw}: background mode")
                 self._log("background_refused", line=cmd.raw)
-            self._finish_timing(timing)
+            self.timings.append(timing)
             return
         self.confirmed.append(f"{cmd.as_written} (refused: guide mode never acts)")
         self.feedback.append(
@@ -662,7 +662,7 @@ class Brain:
         )
         self.print(f"  REFUSED {cmd.raw}: guide mode")
         self._log("guide_refused", line=cmd.raw)
-        self._finish_timing(timing)
+        self.timings.append(timing)
 
     def refuses_draw(self, cmd: Command, timing: ActionTiming, assessment: asyncio.Task | None) -> bool:
         """Check a draw line once (capability and limits). True: refused here,
@@ -682,7 +682,7 @@ class Brain:
         self.feedback.append(f"{cmd.as_written} not drawn: {why}")
         self.print(f"  NOT DRAWN {cmd.raw}: {why}")
         self._log("draw_refused", line=cmd.raw, reason=why)
-        self._finish_timing(timing)
+        self.timings.append(timing)
         return True
 
     def skips_past_stroke_limit(self, cmd: Command, timing: ActionTiming, assessment: asyncio.Task | None) -> bool:
@@ -716,7 +716,7 @@ class Brain:
             )
             self.print(f"  SKIPPED {cmd.raw}: {why}")
             self._log("stroke_limit", line=cmd.raw, reason=why)
-        self._finish_timing(timing)
+        self.timings.append(timing)
         return True
 
     def _stroke_limit(self, cmd: Command) -> str | None:
@@ -1005,7 +1005,7 @@ class Brain:
         self.confirmed.append(f"{cmd.as_written} (skipped: interrupted)")
         self.print(f"  SKIPPED {cmd.raw}: stopped before it was sent")
         self._log("stop_skipped", line=cmd.raw)
-        self._finish_timing(timing)
+        self.timings.append(timing)
 
     async def _finalize(self, cmd: Command, assessed: Verdict) -> Verdict:
         """gate.finalize. In the CLI the user answers a confirmation at the
@@ -1247,7 +1247,7 @@ class Brain:
             self.confirmed.append(f"{cmd.as_written} (skipped: the same action already ran in the last two turns)")
             self.print(f"  SKIPPED {cmd.raw}: repeated")
             self._log("repeat_skipped", line=cmd.raw)
-            self._finish_timing(timing)
+            self.timings.append(timing)
             return
         self._showed = True
         if cmd.verb == "inspect":
@@ -1311,7 +1311,7 @@ class Brain:
             timing.dispatched_t = self.clock.now()
             self.confirmed.append(f"{cmd.as_written} (denied: {verdict.reason})")
             self.print(f"  DENIED {cmd.raw}: {verdict.reason}")
-            self._finish_timing(timing)
+            self.timings.append(timing)
             lets_go = cmd.verb == "release" and (
                 cmd.args.get("key") == "mouse" or (cmd.args.get("key") == "all" and self._held_at is not None)
             )
@@ -1397,7 +1397,7 @@ class Brain:
         if verdict.action == "confirm":
             status += ", would ask user" if self.cfg.dry_run else ""
         self.confirmed.append(f"{cmd.as_written} ({status})")
-        self._report(cmd, res.events, verdict, timing)
+        self._report(res.events, verdict, timing)
         if cmd.verb == "note" and res.error is None:
             self.tasks.note_for(note_task_id, cmd.args["text"])
         if cmd.verb == "open" and res.error is None:
@@ -1413,7 +1413,7 @@ class Brain:
                 self.draw_budget.release(cmd)  # not on screen: its kept slot is free
             self.feedback.append(f"{cmd.as_written} failed: {res.error}")
             self._stop_on_refused(cmd, f"{cmd.verb} failed: {res.error}")
-        self._finish_timing(timing)
+        self.timings.append(timing)
 
     def _stop_on_refused(self, cmd: Command, why: str) -> None:
         # A release counts too: a declined `release mouse` lets go where the
@@ -1432,7 +1432,7 @@ class Brain:
                 "point is unavailable here: it needs FREEFALL_POINTER and a client with a target app. "
                 "Use click/move/scroll lines instead."
             )
-            self._finish_timing(timing)
+            self.timings.append(timing)
             return
         sub_index = 0
 
@@ -1492,9 +1492,9 @@ class Brain:
             lines=result.lines,
         )
         self.last_point = result
-        self._finish_timing(timing)
+        self.timings.append(timing)
 
-    def _report(self, cmd: Command, events: list[OSEvent], verdict: Verdict, timing: ActionTiming) -> None:
+    def _report(self, events: list[OSEvent], verdict: Verdict, timing: ActionTiming) -> None:
         gate = verdict.action
         if verdict.risk is not None:
             gate += f" risk={verdict.risk:.2f} ({verdict.backend}, {verdict.decision_ms:.0f} ms)"
@@ -1505,9 +1505,6 @@ class Brain:
             prefix = "would post" if self.cfg.dry_run else "posted"
             self.print(f"  {prefix}: {evs}")
         self.print(f"  gate: {gate} | {timing.format()}")
-
-    def _finish_timing(self, timing: ActionTiming) -> None:
-        self.timings.append(timing)
 
     def _task_cmd(self, cmd: Command) -> None:
         op = cmd.args["op"]
@@ -2115,6 +2112,11 @@ class Brain:
         return p
 
     # -------------------------------------------------------------------- run
+    def _release_input(self) -> None:
+        released = self.executor.release_all()
+        if released:
+            self.print(f"released held input: {' '.join(e.describe() for e in released)}")
+
     async def run(self, task: str) -> RunResult:
         """Run a task. Held keys and buttons are released however it ends,
         including a cancel (user stop, session closed) or an unexpected error.
@@ -2127,9 +2129,7 @@ class Brain:
                     w.cancel()
                 self._watchers = []
                 await self._let_go_bounded("run ended with an error or a cancel")
-                released = self.executor.release_all()
-                if released:
-                    self.print(f"released held input: {' '.join(e.describe() for e in released)}")
+                self._release_input()
                 raise
 
     def acting(self):
@@ -2167,9 +2167,7 @@ class Brain:
                 break
             if self.interrupted.is_set():
                 await self._let_go_before_exit("interrupted")
-                released = self.executor.release_all()
-                if released:
-                    self.print(f"released held input: {' '.join(e.describe() for e in released)}")
+                self._release_input()
                 self.print("interrupted: waiting for the user to be idle for 1.5 s")
                 while self.user_idle and self.user_idle() < 1.5 and not self.killswitch.stopped:
                     await asyncio.sleep(0.1)
@@ -2334,9 +2332,7 @@ class Brain:
         await asyncio.gather(*self._watchers, return_exceptions=True)
         self._watchers = []
         await self._let_go_before_exit(f"run ended: {result.status}")
-        released = self.executor.release_all()
-        if released:
-            self.print(f"released held input: {' '.join(e.describe() for e in released)}")
+        self._release_input()
         result.timings = self.timings
         for t in self.timings:
             self._log("timing", **t.to_dict())

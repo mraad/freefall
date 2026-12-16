@@ -24,6 +24,7 @@ from urllib.parse import urlsplit
 
 # vendor -> env var names tried in order
 DEFAULT_KEY_ENVS: dict[str, list[str]] = {
+    "azure": ["GATEWAY_API_KEY"],
     "openai": ["OPENAI_API_KEY"],
     "anthropic": ["ANTHROPIC_API_KEY", "CLAUDE_API_KEY"],
     "gemini": ["GEMINI_API_KEY", "GOOGLE_API_KEY"],
@@ -106,6 +107,8 @@ CWD_CONFIG_UNTRUSTED = frozenset(
         "data_dir",
         "runs_dir",
         "log_sessions",
+        "log_text",
+        "log_retention_days",
         # Which display is captured, and the frame guard's allowed box.
         "display",
         "pointer_guard_box",
@@ -278,6 +281,8 @@ class Config:
 
     # storage
     runs_dir: str = "runs"
+    log_text: bool = False
+    log_retention_days: int = -1  # -1 keeps logs, 0 disables writing, positive expires managed logs
     log_sessions: bool = False  # serve: write one JSONL timing log per app session to runs_dir
     data_dir: str = str(Path.home() / ".freefall")
     # Per-app notes (data_dir/app-notes.json, `freefall notes`): sent to the
@@ -465,7 +470,10 @@ def _only_adds_exclusions(cfg: Config, data: dict[str, Any]) -> dict[str, Any]:
 
 
 def load_config(path: str | Path | None = None, overrides: dict[str, Any] | None = None) -> Config:
+    from .safety.egress import is_local
+
     cfg = Config()
+    explicit_decider = "FREEFALL_DECIDER" in os.environ or (overrides or {}).get("decider") is not None
     paths = [Path(path).expanduser()] if path is not None else CONFIG_PATHS
     for p in paths:
         if path is None and not p.is_file():
@@ -475,6 +483,7 @@ def load_config(path: str | Path | None = None, overrides: dict[str, Any] | None
             data = tomllib.loads(p.read_bytes().decode("utf-8-sig"))
             if path is None and p == CWD_CONFIG:
                 data = _only_adds_exclusions(cfg, _untrusted(data))
+            explicit_decider |= "decider" in data
             _apply(cfg, data)
         except (OSError, ValueError) as exc:
             detail = exc.strerror if isinstance(exc, OSError) else str(exc)
@@ -489,6 +498,11 @@ def load_config(path: str | Path | None = None, overrides: dict[str, Any] | None
             setattr(cfg, name, _coerce(getattr(cfg, name), os.environ[env], env))
     if overrides:
         _apply(cfg, {k: v for k, v in overrides.items() if v is not None})
+    # Do not silently send local or Azure gateway screenshots to the public OpenAI checker.
+    if not explicit_decider and (is_local("provider", cfg.provider, cfg) or split_spec(cfg.provider)[0] == "azure"):
+        cfg.decider = "local"
+    if not -1 <= cfg.log_retention_days <= 36500:
+        raise ConfigError("log_retention_days must be between -1 and 36500")
     # Path("") is the current directory. Only store notes, tasks or logs
     # there if the user chose it explicitly (e.g. ".").
     if not cfg.data_dir.strip():

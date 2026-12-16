@@ -179,6 +179,7 @@ struct PopoverView: View {
                 .font(T.body)
                 .foregroundStyle(P.ink)
                 .focused($askFocused)
+                .onAppear { askFocused = true }
                 .onSubmit { state.ask(state.draft) }
         }
         .padding(.leading, 6)
