@@ -1,6 +1,6 @@
 // swift-tools-version: 6.0
 // Freefall macOS client. Builds with Command Line Tools only (no Xcode):
-//   swift build && swift test
+//   swift build && ./scripts/test.sh
 import Foundation
 import PackageDescription
 

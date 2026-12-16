@@ -7,8 +7,17 @@ import Testing
 
 /// The key check before saving: request shape and verdicts, with a stub network.
 @Suite struct KeyCheckTests {
-    @Test func everyKeyProviderHasAFreeCheckWithTheKeyInAHeader() throws {
+    @Test func azureKeyIsSavedWithoutSendingAnInferenceRequest() async {
+        let verdict = await KeyCheck.check(provider: "Azure OpenAI", key: "fixture") { _ in
+            Issue.record("Unexpected network request")
+            return nil
+        }
+        #expect(verdict == .notVerified && verdict.saves)
+    }
+
+    @Test func everyOtherKeyProviderHasAFreeCheckWithTheKeyInAHeader() throws {
         for p in BrainLaunch.providers where p.keyAccount != nil {
+            if p.vendor == "azure" { continue }
             let r = try #require(KeyCheck.request(provider: p.name, key: " sk-test \n"), "\(p.name) has no check")
             #expect(r.httpMethod == "GET")
             #expect(r.url?.scheme == "https")

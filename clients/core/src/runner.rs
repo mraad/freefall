@@ -1,14 +1,14 @@
 //! The command line both client binaries share.
 //!
 //! ```text
-//! freefall-windows --fake [--brain ws://127.0.0.1:8765/v1/session] [--text "..."]
-//!                  [--mode dry-run|background|drive] [--private NAME] [--seconds N]
+//! freefall-windows [--fake] [--brain ws://127.0.0.1:8765/v1/session] [--text "..."]
+//!                  [--mode dry-run|background|guide] [--private NAME] [--seconds N]
 //! ```
 //!
 //! Dry-run is the default. `--fake` uses the fake backends (fixture frame,
 //! scripted accessibility tree, input recorder): nothing on this machine is
-//! captured or touched. Without `--fake` the OS backends are used once they
-//! exist. A headless client denies every confirmation.
+//! captured or touched. Without `--fake` the native OS backends are used.
+//! A headless client denies every confirmation.
 
 use std::time::{Duration, Instant};
 
@@ -92,7 +92,19 @@ pub fn exit_code(result: Result<(), String>) -> i32 {
     }
 }
 
+/// Compatibility entry point for callers providing backends without a monitor.
 pub fn main(client_name: &str, real: fn() -> Result<Backends, String>) -> i32 {
+    client_main(client_name, |a, print| match real() {
+        Ok(backends) => exit_code(run_with_output(client_name, a, backends, RunHooks::fake(), print)),
+        Err(e) => {
+            eprintln!("{e}");
+            2
+        }
+    })
+}
+
+/// Handle CLI parsing and fake runs here. Native clients own disclosure and monitoring.
+pub fn client_main(client_name: &str, real: impl FnOnce(&Args, fn(String)) -> i32) -> i32 {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let a = match parse_args(&args) {
         Ok(a) => a,
@@ -101,20 +113,12 @@ pub fn main(client_name: &str, real: fn() -> Result<Backends, String>) -> i32 {
             return 2;
         }
     };
-    let backends = if a.fake {
-        fakes::backends(a.private.as_ref().map(|_| FAKE_TARGET)).0
-    } else {
-        match real() {
-            Ok(b) => b,
-            Err(e) => {
-                eprintln!("{e}");
-                return 2;
-            }
-        }
-    };
-    exit_code(run_with_output(client_name, &a, backends, RunHooks::fake(), |line| {
-        println!("{line}")
-    }))
+    let print = |line: String| println!("{line}");
+    if !a.fake {
+        return real(&a, print);
+    }
+    let backends = fakes::backends(a.private.as_ref().map(|_| FAKE_TARGET)).0;
+    exit_code(run_with_output(client_name, &a, backends, RunHooks::fake(), print))
 }
 
 /// What an OS binary adds to [`run`]: the real Private-mode target and the

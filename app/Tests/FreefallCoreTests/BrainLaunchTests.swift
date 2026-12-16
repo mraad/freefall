@@ -11,7 +11,11 @@ import Testing
         #expect(BrainLaunch.spec(provider: "Demo", model: "") == "fake:demo")
         #expect(BrainLaunch.spec(provider: "openai", model: "gpt-6-luna") == "openai:gpt-6-luna")
         #expect(BrainLaunch.keyAccounts == ["OPENROUTER_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY",
-                                            "DEEPSEEK_API_KEY"])
+                                            "DEEPSEEK_API_KEY", "GATEWAY_API_KEY"])
+        #expect(BrainLaunch.spec(provider: "Azure OpenAI", model: "") == "azure:gpt-6.2-sol-2026-11-17")
+        #expect(BrainLaunch.spec(provider: "Azure OpenAI", model: "custom") == "azure:custom")
+        #expect(BrainLaunch.brainKeyAccounts(provider: "Azure OpenAI", liveProvider: "").contains("GATEWAY_API_KEY"))
+        #expect(Disclosure.plannerName(provider: "Azure OpenAI", model: nil)?.contains("configured gateway") == true)
         #expect(BrainLaunch.spec(provider: "DeepSeek", model: "") == "deepseek:deepseek-flash")
         #expect(BrainLaunch.provider(named: "Demo").keyAccount == nil)
     }

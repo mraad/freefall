@@ -149,8 +149,7 @@ e2e-linux: venv
 appimage-linux:
 	clients/linux/packaging/build-appimage.sh
 
-test-macos:
-	app/scripts/test.sh
+test-macos: test-swift
 
 build-clients:
 	cargo build --locked --release --manifest-path $(CLIENTS)

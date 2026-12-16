@@ -49,7 +49,6 @@ pub mod pw;
 pub mod x11;
 
 use freefall_client_core::backend::Backends;
-use freefall_client_core::fakes;
 use freefall_client_core::privacy::TargetBinding;
 use freefall_client_core::protocol::Mode;
 use freefall_client_core::runner::{self, Args, FAKE_TARGET, RunHooks};
@@ -113,23 +112,10 @@ pub fn user_monitor(mut monitor: ChannelMonitor) -> UserMonitor {
 /// The binary: `--fake` runs the fake backends on any OS; otherwise the real
 /// Linux backends (Linux only).
 pub fn main() -> i32 {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let a = match runner::parse_args(&args) {
-        Ok(a) => a,
-        Err(e) => {
-            eprintln!("{e}");
-            return 2;
-        }
-    };
-    let print = |line: String| println!("{line}");
-    let result = if a.fake {
-        let backends = fakes::backends(a.private.as_ref().map(|_| FAKE_TARGET)).0;
-        runner::run_with_output(CLIENT_NAME, &a, backends, RunHooks::fake(), print)
-    } else {
-        eprintln!("{}", disclosure(&a));
-        run_real(&a, print)
-    };
-    runner::exit_code(result)
+    runner::client_main(CLIENT_NAME, |a, print| {
+        eprintln!("{}", disclosure(a));
+        runner::exit_code(run_real(a, print))
+    })
 }
 
 /// The Linux backends for this session.
@@ -277,6 +263,7 @@ mod linux {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use freefall_client_core::fakes;
     use freefall_client_core::protocol::platform_of;
 
     #[test]

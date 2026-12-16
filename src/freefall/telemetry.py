@@ -2,13 +2,14 @@
 
 One file per session under `runs/`. Each line is a JSON object with `t`
 (session seconds), `type` and fields. Frames are not stored, only their
-sizes and timestamps. Typed text is stored, so treat runs/ as private.
+sizes and timestamps. Full logs include text. Configured sessions default to timing metadata only.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import time
 import uuid
 from codecs import BOM_UTF8
@@ -20,7 +21,33 @@ from .clock import SessionClock
 
 
 class Telemetry:
-    def __init__(self, runs_dir: str | Path, clock: SessionClock, session_id: str | None = None, enabled: bool = True):
+    @classmethod
+    def configured(cls, cfg, clock: SessionClock, session_id: str | None = None):
+        days = cfg.log_retention_days
+        if days > 0:
+            # Expire only logs explicitly created under a retention policy, never legacy files.
+            cutoff = time.time() - days * 86400
+            for path in Path(cfg.runs_dir).glob("freefall-*.jsonl"):
+                if not re.fullmatch(r"freefall-[0-9a-f]{32}\.jsonl", path.name):
+                    continue
+                try:
+                    if not path.is_symlink() and path.is_file() and path.stat().st_mtime < cutoff:
+                        path.unlink()
+                except FileNotFoundError:
+                    pass  # another session expired it
+        return cls(cfg.runs_dir, clock, session_id, enabled=days != 0, log_text=cfg.log_text, managed=days > 0)
+
+    def __init__(
+        self,
+        runs_dir: str | Path,
+        clock: SessionClock,
+        session_id: str | None = None,
+        enabled: bool = True,
+        *,
+        log_text: bool = True,
+        managed: bool = False,
+    ):
+        self.log_text = log_text
         self.clock = clock
         self.session_id = session_id or time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6]
         self.enabled = enabled
@@ -31,13 +58,27 @@ class Telemetry:
             # Typed text lands here: a new runs dir and every log are owner-only.
             # An existing dir keeps the mode its owner gave it.
             d.mkdir(mode=0o700, parents=True, exist_ok=True)
-            self.path = d / f"{self.session_id}.jsonl"
+            self.path = d / (f"freefall-{uuid.uuid4().hex}.jsonl" if managed else f"{self.session_id}.jsonl")
             fd = os.open(self.path, os.O_CREAT | os.O_APPEND | os.O_WRONLY, 0o600)
             self._fh = os.fdopen(fd, "a", encoding="utf-8")
 
     def event(self, type_: str, **fields: Any) -> None:
         if not self._fh:
             return
+        if not self.log_text:
+            from .commands import VERBS
+
+            # Allow known metadata only. Commands, replies, context and errors can all echo user input.
+            safe: dict[str, Any] = {k: v for k, v in fields.items() if isinstance(v, (int, float)) or v is None}
+            if type_ == "timing":
+                verb = fields["command"].strip().partition(" ")[0]
+                safe["command"] = verb if verb in VERBS else "[redacted]"
+                safe["clocks"] = fields["clocks"]
+            elif type_ == "run_done":
+                safe["status"] = fields["status"]
+                if fields.get("turns") == 0 and fields.get("summary") in VERBS:
+                    safe["summary"] = fields["summary"]
+            fields = safe
         rec = {"t": round(self.clock.now(), 4), "type": type_, **fields}
         self._fh.write(json.dumps(rec, default=str) + "\n")
         self._fh.flush()

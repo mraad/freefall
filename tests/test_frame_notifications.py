@@ -117,3 +117,13 @@ def test_notify_wakes_a_reader_whose_frame_changed_in_place(monkeypatch):
 
     monkeypatch.setattr(asyncio, "sleep", no_poll)
     asyncio.run(run())
+
+
+def test_changed_after_uses_session_time_and_returns_first_change():
+    ring = FrameRing()
+    ring.push(Frame(b"", 1, 1, 1))
+    ring.push(Frame(b"", 1, 1, 2, changed=False))
+    first = ring.push(Frame(b"", 1, 1, 3, meta={"captured": 0}))
+    ring.push(Frame(b"", 1, 1, 4))
+    assert ring.changed_after(1) is first
+    assert ring.changed_after(4) is None

@@ -14,7 +14,7 @@ enum KeyCheckPhase: Equatable {
 extension OnboardingView {
     static let manualProviders: [(value: String, title: String)] = [
         ("OpenAI", "OpenAI"), ("Anthropic", "Anthropic"), ("Gemini", "Gemini"),
-        ("OpenRouter", "OpenRouter"), ("DeepSeek", "DeepSeek"), ("Local", "Ollama"),
+        ("OpenRouter", "OpenRouter"), ("DeepSeek", "DeepSeek"), ("Azure OpenAI", "Azure"), ("Local", "Ollama"),
     ]
 
     var chosen: BrainLaunch.Provider { BrainLaunch.provider(named: state.provider) }
@@ -204,6 +204,7 @@ extension OnboardingView {
 
     @ViewBuilder var keyRow: some View {
         if let account = chosen.keyAccount {
+            let checksKey = KeyCheck.vendor(provider: chosen.name) != nil
             HStack(spacing: 10) {
                 if hasKey && !keyDraft.replacing {
                     OBStatusTag(on: true, onText: keyCheck == .done(.notVerified) ? "Key saved, not verified" : "Key saved in Keychain")
@@ -219,11 +220,12 @@ extension OnboardingView {
                                 .onSubmit(checkAndSaveKey)
                         }
                     }
-                    .obControl("\(chosen.name) API key", hint: "Checked with \(chosen.name), then saved to the login Keychain, never to a file. Return does this.")
-                    Button(keyCheck == .checking ? "Checking" : "Check and save", action: checkAndSaveKey)
+                    .obControl("\(chosen.name) API key", hint: "Press Return to save to the login Keychain.")
+                    Button(keyCheck == .checking ? "Checking" : (checksKey ? "Check and save" : "Save"), action: checkAndSaveKey)
                         .buttonStyle(OBSecondaryButton())
                         .disabled(!keyDraft.canSave || keyCheck == .checking)
-                        .obControl("Check and save key", hint: "Asks \(chosen.name) whether the key works (a free request, no screenshot), then saves it to the login Keychain")
+                        .obControl(checksKey ? "Check and save key" : "Save key",
+                                   hint: checksKey ? "Checks the key with \(chosen.name) before saving it to the login Keychain" : "Saves to the login Keychain without a network request")
                 }
             }
             if case .done(let verdict) = keyCheck {

@@ -28,14 +28,21 @@ def inputs(messages, images):
 
 
 class OpenAIResponses:
+    vendor = "openai"
     supports_images = True
     supports_audio_in = False
 
     def __init__(self, model="gpt-6-luna", *, api_key=None, base_url="https://api.openai.com/v1"):
         self.model = model
-        self.name = f"openai:{model}"
+        self.name = f"{self.vendor}:{model}"
         self.api_key = api_key
         self.base_url = base_url.rstrip("/")
+
+    def headers(self) -> dict[str, str]:
+        key = self.api_key or os.environ.get("OPENAI_API_KEY")
+        if not key:
+            raise ProviderError("no OpenAI API key (set OPENAI_API_KEY)")
+        return {"Authorization": f"Bearer {key}"}
 
     async def stream(self, messages: list[Message], *, images=(), tools=(), max_tokens=800):
         self.timing = StreamTiming()
@@ -48,14 +55,12 @@ class OpenAIResponses:
         }
         if tools:
             body["tools"] = [{"type": "function", **asdict(t)} for t in tools]
-        key = self.api_key or os.environ.get("OPENAI_API_KEY")
-        if not key:
-            raise ProviderError("no OpenAI API key (set OPENAI_API_KEY)")
+        headers = self.headers()
         async with httpx.AsyncClient(timeout=60) as client:
             async with client.stream(
                 "POST",
                 f"{self.base_url}/responses",
-                headers={"Authorization": f"Bearer {key}"},
+                headers=headers,
                 json=body,
             ) as response:
                 self.timing.mark_headers()

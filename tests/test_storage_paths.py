@@ -1,6 +1,7 @@
 """Blank directory settings must never silently select the working directory."""
 
 import json
+import os
 
 import pytest
 
@@ -52,3 +53,52 @@ def test_only_the_final_paths_matter_and_an_explicit_dot_is_valid(tmp_path, monk
 
     cfg = load_config(path, {"runs_dir": "."})
     assert (cfg.data_dir, cfg.runs_dir) == ("my saved data", ".")
+
+
+@pytest.mark.parametrize("planner", ["fake:demo", "ollama:example", "lmstudio:x", "vllm:x", "openai-compatible:x"])
+def test_local_planner_checker_default_respects_explicit_choice(tmp_path, monkeypatch, planner):
+    monkeypatch.setenv("OPENAI_API_KEY", "test")
+    monkeypatch.delenv("FREEFALL_DECIDER", raising=False)
+    path = tmp_path / "config.toml"
+    path.write_text("")
+    assert load_config(path, {"provider": planner}).decider == "local"
+    path.write_text('decider = "structured:ollama:x"')
+    assert load_config(path, {"provider": planner}).decider == "structured:ollama:x"
+    monkeypatch.setenv("FREEFALL_DECIDER", "fake")
+    assert load_config(path, {"provider": planner}).decider == "fake"
+    assert load_config(path, {"provider": planner, "decider": "local"}).decider == "local"
+
+
+def test_run_log_privacy_and_retention(tmp_path):
+    from freefall.clock import ActionTiming, SessionClock
+    from freefall.telemetry import Telemetry, read_run
+
+    cfg = cli.Config(runs_dir=str(tmp_path), log_retention_days=1)
+    log = Telemetry.configured(cfg, SessionClock())
+    log.event("turn_done", text="private")
+    log.event("timing", **ActionTiming(1, 1, 'type "private"', extra={"error": "private"}).to_dict())
+    log.event("run_done", status="done", summary="private")
+    log.close()
+    assert "private" not in log.path.read_text()
+    assert read_run(log.path)[1]["command"] == "type"
+
+    os.utime(log.path, (1, 1))
+    other = tmp_path / "legacy.jsonl"
+    other.write_text("keep")
+    os.utime(other, (1, 1))
+    cfg.log_text = True
+    again = Telemetry.configured(cfg, SessionClock())
+    again.event("turn_done", text="private")
+    again.close()
+    assert "private" in again.path.read_text()
+    assert not log.path.exists() and other.read_text() == "keep"
+    cfg.log_retention_days = 0
+    assert Telemetry.configured(cfg, SessionClock()).path is None
+
+
+def test_remote_compatible_server_keeps_normal_checker(tmp_path, monkeypatch):
+    monkeypatch.delenv("FREEFALL_DECIDER", raising=False)
+    monkeypatch.setenv("FREEFALL_OLLAMA_BASE_URL", "https://example.org/v1")
+    path = tmp_path / "config.toml"
+    path.write_text('provider = "ollama:x"')
+    assert load_config(path).decider == cli.Config().decider
