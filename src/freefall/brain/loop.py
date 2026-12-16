@@ -638,7 +638,7 @@ class Brain:
                     )
                     self.print(f"  REFUSED {cmd.raw}: private mode")
                     self._log("private_refused", line=cmd.raw)
-                    self._finish_timing(timing)
+                    self.timings.append(timing)
                     return
                 self.confirmed.append(f"{cmd.as_written} (refused: background mode)")
                 can_open = self.cfg.app_client and resolve_platform(self.cfg.platform) == "macos"
